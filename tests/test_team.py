@@ -96,3 +96,42 @@ async def test_team_synthesizes_one_draft_or_uses_the_lead_directly(healthy):
     else:
         assert raw == PROMPT[-1]["content"]
     assert "Final answer" in [event.text for event in events if isinstance(event, Delta)]
+
+
+@pytest.mark.parametrize(("team_size", "expected"), [(4, 3), (None, 6)])
+async def test_wide_team_can_use_all_peers_with_bounded_concurrency(team_size, expected):
+    peers = [Model(f"vendor{i}/example", f"Peer {i}", reasoning=LEAD.reasoning) for i in range(6)]
+    active = 0
+    peak = 0
+    contributors = []
+
+    async def handler(request):
+        nonlocal active, peak
+        body = json.loads(request.content)
+        model = body["model"]
+        if model == LEAD.id:
+            contributors.extend(json.loads(body["messages"][-1]["content"])["drafts"])
+            return response(model, "Synthesis")
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.01)
+        active -= 1
+        return response(model, "Draft")
+
+    async with Gateway(transport=httpx.MockTransport(handler)) as gateway:
+        service = ChatService(gateway)
+        events = [
+            item
+            async for item in coordinate(
+                service,
+                LEAD,
+                (LEAD, *peers),
+                PROMPT,
+                "max",
+                team_size=team_size,
+            )
+        ]
+
+    assert len(contributors) == expected
+    assert peak == min(4, expected)
+    assert any(isinstance(item, Delta) and item.text == "Synthesis" for item in events)

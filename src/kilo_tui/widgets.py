@@ -31,6 +31,21 @@ class PromptEditor(TextArea):
         await self.app.run_action("app.send_prompt")
 
 
+class CommandCard(Vertical):
+    def __init__(self, command: str, directory: str) -> None:
+        super().__init__(classes="message terminal")
+        self.heading = Static(f"Terminal · {directory}", classes="speaker", markup=False)
+        self.command = Static(command, classes="terminal-command", markup=False)
+        self.output = Static("", classes="terminal-output", markup=False)
+        self.status = Static("Running…", classes="turn-note", markup=False)
+
+    def compose(self) -> ComposeResult:
+        yield self.heading
+        yield self.command
+        yield self.output
+        yield self.status
+
+
 class AssistantCard(Vertical):
     def __init__(self, turn: Turn | None = None) -> None:
         super().__init__(classes="message assistant")
@@ -59,7 +74,11 @@ class AssistantCard(Vertical):
         yield self.note
 
     def set_team(self, contributors: tuple[str, ...], status: str = "") -> None:
-        message = "Contributors · " + ", ".join(contributors) if contributors else status
+        message = (
+            f"Contributors ({len(contributors)}) · " + ", ".join(contributors)
+            if contributors
+            else status
+        )
         self.team.update(message)
         self.team.display = bool(message)
         self.team.tooltip = message if message else None

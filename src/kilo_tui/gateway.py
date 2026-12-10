@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from email.utils import parsedate_to_datetime
+from importlib.metadata import version
 
 import httpx
 
@@ -178,7 +179,10 @@ class Gateway:
         self.client = httpx.AsyncClient(
             base_url=f"{GATEWAY_URL}/",
             transport=transport,
-            headers={"Authorization": "Bearer anonymous", "User-Agent": "kilo-tui/0.1.0"},
+            headers={
+                "Authorization": "Bearer anonymous",
+                "User-Agent": f"kilo-tui/{version('kilo-tui')}",
+            },
             timeout=httpx.Timeout(45, connect=10),
         )
 

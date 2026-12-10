@@ -75,6 +75,8 @@ class ModelPicker(ModalScreen[Model | None]):
             text.append(f"reasoning {model.reasoning.strongest}", style="green")
         elif model.unlisted and not self.verified(model):
             text.append("  · unlisted", style="yellow")
+        if model.featured:
+            text.append("  · Kilo pick", style="cyan")
         if model.name != model.id:
             text.append(f"\n{model.id}", style="dim")
         text.append(f"\n{ctx} · {health.label} · {latency}", style="dim")

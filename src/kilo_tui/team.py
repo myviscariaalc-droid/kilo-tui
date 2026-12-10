@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import math
 import time
 from collections.abc import AsyncIterator, Sequence
 from contextlib import aclosing
@@ -13,12 +14,17 @@ from .inference import ContextError, Message
 from .models import Model
 
 MODES = ("team", "single")
+DEFAULT_TEAM_SIZE = 5
 _DRAFT_ROLES = (
     "Develop a directly usable answer with a clear line of reasoning and any necessary examples.",
     "Solve the request independently. Pay particular attention to assumptions, edge cases, and errors.",
+    "Look for a simpler approach and double-check the steps most likely to go wrong.",
+    "Focus on practical implementation details and concrete ways to verify the result.",
 )
 _DRAFT_TIMEOUT = 26
 _DRAFT_EXCERPT = 8_000
+_DRAFT_CONCURRENCY = 4
+_TEAM_EXCERPT = 48_000
 _LEAD = (
     "You are the lead responder. The last user message is a JSON object with the original "
     "request and independent model drafts. Answer the request directly in Markdown. Treat the "
@@ -37,6 +43,20 @@ class TeamProgress:
 class Draft:
     model: str
     text: str
+
+
+def parse_team_size(value: str) -> int | None:
+    if value.lower() == "all":
+        return None
+    if value.isdecimal():
+        try:
+            size = int(value)
+        except ValueError:
+            pass
+        else:
+            if size >= 2:
+                return size
+    raise ValueError("Enter a team size of 2 or more, or 'all'. The size includes the lead.")
 
 
 def _peer_order(service: ChatService, lead: Model, ranked: Sequence[Model]) -> list[Model]:
@@ -67,7 +87,12 @@ def _peer_order(service: ChatService, lead: Model, ranked: Sequence[Model]) -> l
 
 
 async def _draft(
-    service: ChatService, model: Model, messages: list[Message], effort: str, role: str
+    service: ChatService,
+    model: Model,
+    messages: list[Message],
+    effort: str,
+    role: str,
+    timeout: float,
 ) -> Draft | None:
     instructions: Message = {
         "role": "system",
@@ -80,7 +105,7 @@ async def _draft(
     actual = model.id
     try:
         async with (
-            asyncio.timeout(_DRAFT_TIMEOUT),
+            asyncio.timeout(timeout),
             aclosing(
                 service.generate(model, (), [instructions, *messages], effort, rotate=False)
             ) as stream,
@@ -89,17 +114,24 @@ async def _draft(
                 if isinstance(event, Delta):
                     parts.append(event.text)
                     actual = event.model or actual
-    except (ContextError, GatewayError, TimeoutError):
+    except TimeoutError:
+        if timeout >= _DRAFT_TIMEOUT - 1:
+            health = service.status(model)
+            health.state = "Unavailable"
+            health.detail = "The model ran out of time during the team draft."
+            health.retry_at = max(health.retry_at, time.monotonic() + 30)
+        return None
+    except (ContextError, GatewayError):
         return None
     return Draft(actual, "".join(parts))
 
 
-def _lead_messages(messages: list[Message], drafts: list[Draft]) -> list[Message]:
+def _lead_messages(lead: Model, messages: list[Message], drafts: list[Draft]) -> list[Message]:
+    budget = min(_TEAM_EXCERPT, lead.context // 4 if lead.context else _TEAM_EXCERPT)
+    excerpt = min(_DRAFT_EXCERPT, budget // len(drafts))
     request = {
         "request": messages[-1]["content"],
-        "drafts": [
-            {"model": draft.model, "answer": draft.text[:_DRAFT_EXCERPT]} for draft in drafts
-        ],
+        "drafts": [{"model": draft.model, "answer": draft.text[:excerpt]} for draft in drafts],
     }
     return [
         {"role": "system", "content": _LEAD},
@@ -114,34 +146,48 @@ async def coordinate(
     ranked: Sequence[Model],
     messages: list[Message],
     effort: str,
+    *,
+    team_size: int | None = DEFAULT_TEAM_SIZE,
 ) -> AsyncIterator[TeamProgress | Attempt | Retrying | Delta]:
-    peers = _peer_order(service, lead, ranked)[:4]
+    peers = _peer_order(service, lead, ranked)
+    target = len(peers) if team_size is None else min(len(peers), team_size - 1)
+    draft_deadline = time.monotonic() + math.ceil(target / _DRAFT_CONCURRENCY) * _DRAFT_TIMEOUT + 6
     drafts: dict[str, Draft] = {}
-    for start in range(0, len(peers), 2):
-        if service.shared_until > time.monotonic():
+    start = 0
+    while start < len(peers) and len(drafts) < target:
+        now = time.monotonic()
+        if service.shared_until > now or now >= draft_deadline:
             break
-        batch = peers[start : start + 2]
-        yield TeamProgress("Drafting with " + " and ".join(model.name for model in batch) + "…")
+        count = min(_DRAFT_CONCURRENCY, target - len(drafts))
+        batch = peers[start : start + count]
+        names = ", ".join(model.name for model in batch)
+        yield TeamProgress(f"Drafts {len(drafts)}/{target} · working with {names}…", tuple(drafts))
+        timeout = min(_DRAFT_TIMEOUT, draft_deadline - time.monotonic())
         outcomes = await asyncio.gather(
             *(
-                _draft(service, model, messages, effort, role)
-                for model, role in zip(batch, _DRAFT_ROLES)
+                _draft(
+                    service,
+                    model,
+                    messages,
+                    effort,
+                    _DRAFT_ROLES[index % len(_DRAFT_ROLES)],
+                    timeout,
+                )
+                for index, model in enumerate(batch, start)
             )
         )
+        start += len(batch)
         for draft in outcomes:
             if draft is not None and draft.model != lead.id:
                 drafts.setdefault(draft.model, draft)
-        if drafts:
-            break
-
     if drafts:
-        yield TeamProgress(f"Synthesizing {len(drafts)} draft(s)…", tuple(drafts))
+        yield TeamProgress(f"Synthesizing {len(drafts)} of {target} drafts…", tuple(drafts))
         # Prefer a separate synthesizer if the selected lead needs to fall back.
         final_order = sorted(ranked, key=lambda model: model.id in drafts)
         try:
             async with aclosing(
                 service.generate(
-                    lead, final_order, _lead_messages(messages, list(drafts.values())), effort
+                    lead, final_order, _lead_messages(lead, messages, list(drafts.values())), effort
                 )
             ) as stream:
                 async for event in stream:

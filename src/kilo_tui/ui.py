@@ -25,12 +25,16 @@ from .history import History, Turn, conversation
 from .inference import ContextError, reasoning_fields
 from .models import EFFORTS, Catalog, Model, eligible_id
 from .picker import ModelPicker
-from .team import MODES, TeamProgress, coordinate
-from .widgets import AssistantCard, CopyableFence, PromptEditor
+from .team import DEFAULT_TEAM_SIZE, MODES, TeamProgress, coordinate, parse_team_size
+from .terminal import CommandResult, run_local
+from .widgets import AssistantCard, CommandCard, CopyableFence, PromptEditor
 
 _CONTROLS = {i: None for i in (*range(9), *range(11, 32), *range(127, 160))}
 _IDLE = "CTX —    ·    OUT —    ·    — tok/s"
-_COMMANDS = "/mode [team|single] · /model [id] · /effort [level] · /clear · /export [path]"
+_COMMANDS = (
+    "/run [command] · /output · /team [size|all] · /model · /effort · /mode · /clear · /export"
+)
+_SHELL_LEXERS = {"sh", "bash", "zsh", "shell", "shell-script"}
 
 
 @dataclass
@@ -86,6 +90,7 @@ class ChatApp(App[None]):
         model_id: str | None = None,
         *,
         mode: str = "team",
+        team_size: int | None = DEFAULT_TEAM_SIZE,
     ) -> None:
         super().__init__()
         self.register_theme(
@@ -113,10 +118,14 @@ class ChatApp(App[None]):
         self.selected: Model | None = None
         self.effort = "max"
         self.mode = mode
+        self.team_size = team_size
         self.turns: list[Turn] = []
         self.last_card: AssistantCard | None = None
         self.reply: LiveReply | None = None
         self.generation: Worker[None] | None = None
+        self.command_worker: Worker[None] | None = None
+        self.command_directory = Path.cwd()
+        self.last_command: CommandResult | None = None
         self.loading_models = False
         self.pick_in_progress = False
         self.trace_dirty = False
@@ -188,11 +197,17 @@ class ChatApp(App[None]):
                 self.effort,
                 min(self.selected.max_output or 65_536, 65_536),
             )
-            route = "Team lead" if self.mode == "team" else "Single model"
+            route = (
+                f"Team {self._team_size_label} · Lead" if self.mode == "team" else "Single model"
+            )
             self.selection_label.update(
                 f"{route}   ·   {self.selected.name}   ·   Reasoning {label}"
             )
             self.selection_label.tooltip = self.selected.id
+
+    @property
+    def _team_size_label(self) -> str:
+        return "all" if self.team_size is None else f"up to {self.team_size}"
 
     def available_models(self) -> tuple[Model, ...]:
         return (
@@ -280,7 +295,7 @@ class ChatApp(App[None]):
 
     @on(Button.Pressed, "#choose-model")
     def action_model_picker(self) -> None:
-        if self.generation is not None or self.loading_models or self.pick_in_progress:
+        if self.generation or self.command_worker or self.loading_models or self.pick_in_progress:
             self._status("The picker will be available when the current request finishes.")
             return
         self.push_screen(
@@ -309,10 +324,13 @@ class ChatApp(App[None]):
         if self.generation is not None:
             self._status("A reply is streaming. Esc stops it.")
             return
+        if self.command_worker is not None:
+            self._status("A terminal command is running. Esc stops it.")
+            return
         if value.lstrip().startswith("/"):
             self.prompt.clear()
             self.prompt.focus()
-            await self._command(value.strip())
+            await self._command(value.lstrip())
             return
         if self.selected is None or self.pick_in_progress or self.loading_models:
             self._status("Wait for model discovery, or use F2 to select a free model.")
@@ -329,18 +347,39 @@ class ChatApp(App[None]):
         self.generation = self.run_worker(self._respond(self.selected, value, card))
 
     async def _command(self, raw: str) -> None:
+        # The shell owns parsing of its arguments, quoting, and pipelines.
+        name, *command_text = raw.split(maxsplit=1)
+        if name == "/run":
+            if command_text:
+                await self._start_command(command_text[0])
+            else:
+                self._prepare_shell_snippet()
+            return
         try:
             command, *args = shlex.split(raw)
         except ValueError as error:
             self._status(str(error), alert=True)
             return
         match command, args:
+            case "/output", []:
+                self._attach_command_output()
             case "/mode", []:
                 self._status(f"Mode {self.mode} · /mode team or /mode single")
             case "/mode", [mode] if mode in MODES:
                 self.mode = mode
                 self._show_selected()
                 self._status(f"Switched to {mode} mode.")
+            case "/team", []:
+                self._status(f"Team size {self._team_size_label} · includes the lead")
+            case "/team", [value]:
+                try:
+                    self.team_size = parse_team_size(value)
+                except ValueError as error:
+                    self._status(str(error), alert=True)
+                else:
+                    self.mode = "team"
+                    self._show_selected()
+                    self._status(f"Team size {self._team_size_label} · includes the lead")
             case "/model", []:
                 self.action_model_picker()
             case "/model", [model_id] if not (self.loading_models or self.pick_in_progress):
@@ -363,6 +402,7 @@ class ChatApp(App[None]):
                         await widget.remove()
                 self.empty.display = True
                 self.turns.clear()
+                self.last_command = None
                 self.last_card = self.reply = None
                 self.metrics_line.update(_IDLE)
                 self._status("Conversation cleared.")
@@ -379,6 +419,47 @@ class ChatApp(App[None]):
             case _:
                 self._status(_COMMANDS, alert=True)
 
+    def _prepare_shell_snippet(self) -> None:
+        blocks = reversed(list(self.transcript.query(CopyableFence)))
+        for block in blocks:
+            if block.lexer.lower() in _SHELL_LEXERS:
+                self.prompt.load_text("/run " + block.clipboard_code.removesuffix("\n"))
+                self._status("Review the command and press Ctrl+J to run it.")
+                return
+        self._status("Enter /run followed by the shell command.")
+
+    async def _start_command(self, command: str) -> None:
+        card = CommandCard(command.translate(_CONTROLS), str(self.command_directory))
+        self.empty.display = False
+        await self.transcript.mount(card)
+        self.transcript.anchor()
+        self._status("Terminal command running · Esc stops it.")
+        self.command_worker = self.run_worker(self._finish_command(command, card))
+
+    async def _finish_command(self, command: str, card: CommandCard) -> None:
+        try:
+            result = await run_local(command, self.command_directory, card.output.update)
+            self.last_command = result
+            card.output.update(result.output or "(no output)")
+            card.status.update(result.status)
+            self._status(
+                f"Terminal · {result.status}", alert=bool(result.issue or result.exit_code)
+            )
+        finally:
+            self.command_worker = None
+
+    def _attach_command_output(self) -> None:
+        result = self.last_command
+        if result is None:
+            self._status("Run a terminal command first.")
+            return
+        report = (
+            f"Terminal command in {result.directory}\n"
+            f"$ {result.command}\n{result.status}\n\n{result.output}"
+        )
+        self.prompt.load_text(report.translate(_CONTROLS))
+        self._status("Output loaded in the composer. Edit it before sending if needed.")
+
     @staticmethod
     def _user_card(prompt: str) -> Vertical:
         return Vertical(
@@ -394,7 +475,7 @@ class ChatApp(App[None]):
         contributors: tuple[str, ...] = ()
         card.label.update(model.id)
         events = (
-            coordinate(self.service, model, ranked, messages, self.effort)
+            coordinate(self.service, model, ranked, messages, self.effort, team_size=self.team_size)
             if self.mode == "team"
             else self.service.generate(model, ranked, messages, self.effort)
         )
@@ -506,12 +587,12 @@ class ChatApp(App[None]):
         )
 
     def action_cancel_reply(self) -> None:
-        worker = self.generation
+        worker = self.command_worker or self.generation
         if (
             worker is not None
             and worker.state == WorkerState.RUNNING
             and not worker.is_cancelled
-            and (self.reply is None or self.reply.ended is None)
+            and (self.command_worker is not None or self.reply is None or self.reply.ended is None)
         ):
             worker.cancel()
 

@@ -1,17 +1,23 @@
 # Kilo TUI
 
-Kilo TUI is a terminal chat client for free text models on the Kilo AI Gateway. In the default team mode, two models draft independently and a selected lead combines their answers. Each call requests the model’s strongest advertised reasoning setting. The final Markdown reply, its provider-supplied reasoning, and the contributor IDs are stored in a local SQLite conversation. Setup requires no account, API key, or configuration file.
+Kilo TUI is a terminal chat client for free text models on the Kilo AI Gateway. In the default team mode, up to four models draft independently and a selected lead combines their answers. Each call requests the model’s strongest advertised reasoning setting. You can run shell commands in the same window and attach their output to the chat. Setup requires no Kilo account, API key, or configuration file.
 
 ## Install
 
-Use Python 3.11 or newer and [pipx](https://pipx.pypa.io/stable/installation/).
+Use Python 3.11 or newer. On macOS, the system `python3` can be 3.9.6. The following command uses Python 3.12. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```sh
-pipx install 'git+https://github.com/myviscariaalc-droid/kilo-tui.git@v0.1.0'
+uv tool install --python 3.12 'https://github.com/myviscariaalc-droid/kilo-tui/releases/download/v0.2.0/kilo_tui-0.2.0-py3-none-any.whl'
 kilo-tui
 ```
 
-Use `--model ID` to choose the starting lead, `--mode single` to send requests to one model, or `--data-dir PATH` to keep a separate local conversation. The wheel and source archive are on the [release page](https://github.com/myviscariaalc-droid/kilo-tui/releases/tag/v0.1.0).
+If the executable is outside your shell’s PATH, run `uv tool update-shell` and reopen your terminal. For pipx with a Python 3.12 interpreter already on PATH, use the same wheel URL.
+
+```sh
+pipx install --python python3.12 'https://github.com/myviscariaalc-droid/kilo-tui/releases/download/v0.2.0/kilo_tui-0.2.0-py3-none-any.whl'
+```
+
+Run `kilo-tui --list-models` for the currently eligible catalog, or `kilo-tui --team-size all` to invite every eligible free reasoning route. Use `--model ID` to choose the lead, `--mode single` for one-model chat, or `--data-dir PATH` for a separate local conversation. [Release downloads](https://github.com/myviscariaalc-droid/kilo-tui/releases/tag/v0.2.0)
 
 ## Keyboard controls
 
@@ -20,7 +26,7 @@ Use `--model ID` to choose the starting lead, `--mode single` to send requests t
 | Enter | Insert a newline in the prompt |
 | Ctrl+J or Ctrl+Enter | Send the prompt. Ctrl+Enter requires terminal support. |
 | F2 or Ctrl+M | Open the searchable model picker. Use F2 on terminals that send Ctrl+M as Enter. |
-| Esc | Close the picker or stop a reply |
+| Esc | Close the picker or stop the running reply or command |
 | F3 | Expand or collapse the latest available reasoning. Each trace can also be toggled directly. |
 | F4 | Copy the focused code block, or the latest code block if none is focused |
 | F5 | Refresh the catalog from the main screen, or probe the highlighted model from the picker |
@@ -34,20 +40,30 @@ Use Tab or the mouse to focus an older code block before pressing F4. Clipboard 
 | Command | Action |
 | --- | --- |
 | `/mode team` or `/mode single` | Switch between team and single-model mode. Use `/mode` to show the current mode. |
+| `/team 5` or `/team all` | Set the maximum team size, including the lead. Use `/team` to see the current setting. |
 | `/model [id]` | Open the picker or select an exact gateway ID for the team lead or single model |
+| `/run command` | Run a shell command and show its local output and exit status |
+| `/run` | Load the latest shell code block into the composer for review |
+| `/output` | Put the latest command result in the editable composer |
 | `/effort [level]` | Show or set the session preference. Supported values are `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`. |
 | `/clear` | Delete the current conversation and start with an empty context |
 | `/export [path]` | Save prompts and final answers as Markdown. Quote paths that contain spaces. |
 
 The conversation resumes on the next launch. SQLite and default exports live under the OS user-state directory or the directory specified by `--data-dir`. Only completed turns enter history and future prompts. Readable provider traces are stored locally with their turns and excluded from exports and follow-up requests.
 
+## Run terminal commands
+
+Start Kilo TUI in your project directory. In the composer, submit `/run git status --short` or `/run python -m pytest` with Ctrl+J. Output and exit status appear in the transcript. Each command uses a fresh noninteractive shell, so combine directory changes and commands in one line when needed.
+
+When a model includes a shell code block, submit `/run` by itself to load that snippet. Review or edit it in the composer and submit it to run. Use `/output` to place the most recent command result into the composer. It stays local until you submit that message.
+
 ## How team mode works
 
-1. Choose the lead in the model picker. The client selects two independent free reasoning models from the live catalog, preferring different providers where available.
-2. Both contributors receive the conversation in parallel. One drafts a solution and the other independently checks assumptions and edge cases.
+1. Choose the lead in the model picker. The client selects up to four independent free reasoning contributors by default, preferring different providers where available.
+2. Contributors receive the conversation in groups of up to four concurrent requests. Their roles include drafting, checking assumptions, evaluating simpler approaches, and testing suggested solutions.
 3. The lead receives the original request and excerpts from the completed drafts. Its synthesized answer streams to the transcript with the contributing model IDs and a collapsible lead trace.
 
-The usual team turn makes three gateway requests. When a contributor is unavailable, the lead can synthesize one draft. If both drafts fail, the client tries another pair when available and can still send the request directly. History and Markdown exports include contributor IDs and the final answer. Drafts are passed to the lead during the turn and discarded afterward.
+A full default team starts five gateway requests. Larger teams use more of the anonymous quota. If a model is unavailable, the client can try other ranked contributors before the lead synthesizes the completed drafts. History and Markdown exports include contributor IDs and the final answer.
 
 ## Free models and ranking
 
@@ -62,6 +78,8 @@ These routes passed the anonymous streaming check on December 10, 2026.
 | Glyph Cluster | `stealth/glyph-cluster` | `xhigh` | $0 |
 
 Other model IDs visible in the catalog that day included `nvidia/nemotron-3-ultra-550b-a55b:free`, `nvidia/nemotron-3.5-super-vl:free`, `nvidia/nemotron-3.5-lightning:free`, `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`, `google/gemma-4-31b-it:free`, and `recursive/flint-v1.1:free`. Availability and pricing can change. [Live Kilo model catalog](https://kilo.ai/models)
+
+Muse Ember 1.1, Beam Contributor, and Nemotron 3.5 Lightning also solved the same Python execution-tracing check for $0. The picker marks Kilo’s own Auto Free selections and shows route health measured in the current session.
 
 A public stealth entry is discovered like any other model. An alias advertised only in Kilo’s catalog routing metadata also appears in the picker. You can pass an exact ID Kilo does not list using `--model ID` or `/model ID`. Unlisted models must return a zero-cost anonymous probe before the client sends your prompt. This also verifies that a promotional alias is still available.
 
@@ -82,8 +100,9 @@ Kilo applies shared anonymous quotas, and some free providers retain prompts or 
 ```text
 Textual + Rich
   ├─ Model picker and transcript
-  ├─ Team coordinator → two independent drafts → lead synthesis
+  ├─ Team coordinator → independent drafts → lead synthesis
   │   └─ Chat service → request planner → HTTPX → Kilo Gateway
+  ├─ Local terminal commands → captured output
   └─ SQLite history → Markdown exports
 ```
 

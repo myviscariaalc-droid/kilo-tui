@@ -197,3 +197,42 @@ async def test_team_is_the_default_and_records_real_contributors(tmp_path: Path)
             await send(app, pilot, "/mode single")
             assert app.mode == "single"
             assert "Single model" in str(app.selection_label.render())
+
+
+async def test_run_reviews_shell_snippets_then_keeps_output_local(tmp_path: Path):
+    calls = []
+    snippet = "printf '%s\\n' 'output from local shell'"
+
+    def handler(request):
+        if request.method == "GET":
+            return catalog()
+        calls.append(request)
+        return response(
+            {
+                "choices": [
+                    {
+                        "delta": {"content": f"{FENCE}sh\n{snippet}\n{FENCE}"},
+                        "finish_reason": "stop",
+                    }
+                ]
+            }
+        )
+
+    async with Gateway(transport=httpx.MockTransport(handler)) as gateway:
+        app = ChatApp(ChatService(gateway), History(tmp_path), mode="single")
+        async with app.run_test(size=(90, 25)) as pilot:
+            await until(lambda: app.selected is not None and not app.loading_models, pilot)
+            await send(app, pilot, "Suggest a command")
+            await until(lambda: len(app.turns) == 1 and app.generation is None, pilot)
+            await send(app, pilot, "/run")
+            assert app.command_worker is None and app.last_command is None
+            assert app.prompt.text == f"/run {snippet}"
+            await pilot.press("ctrl+j")
+            await until(lambda: app.last_command is not None and app.command_worker is None, pilot)
+            assert app.last_command.exit_code == 0
+            assert app.last_command.output == "output from local shell\n"
+            await send(app, pilot, "/output")
+            assert "output from local shell" in app.prompt.text
+            assert len(calls) == 1
+            await send(app, pilot, "/team all")
+            assert app.mode == "team" and app.team_size is None

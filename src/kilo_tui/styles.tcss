@@ -86,11 +86,22 @@ Screen {
 .assistant .speaker {
     color: $primary;
 }
+.terminal {
+    border-left: thick $accent 70%;
+    background: $surface;
+}
+.terminal .speaker {
+    color: $accent;
+}
+.terminal-command {
+    color: $primary;
+}
+.terminal-output {
+    height: auto;
+}
 .team-line {
-    height: 1;
+    height: auto;
     color: $text-muted;
-    text-wrap: nowrap;
-    text-overflow: ellipsis;
 }
 ChatMarkdown {
     height: auto;
