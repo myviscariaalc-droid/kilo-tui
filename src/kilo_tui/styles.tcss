@@ -1,0 +1,243 @@
+Screen {
+    background: $background;
+    color: $foreground;
+}
+
+#bar {
+    height: 2;
+    padding: 0 2;
+    background: $surface;
+    border-bottom: solid $primary 40%;
+}
+#brand {
+    width: 1fr;
+    text-style: bold;
+    color: $primary;
+}
+#access {
+    width: auto;
+    color: $text-muted;
+    content-align: right top;
+}
+
+#route {
+    height: 3;
+    padding: 1 2;
+    background: $surface;
+}
+#selected {
+    width: 1fr;
+    height: 1;
+    text-overflow: ellipsis;
+    text-wrap: nowrap;
+}
+#choose-model {
+    width: 11;
+    min-width: 9;
+    height: 1;
+    padding: 0 1;
+    border: none;
+    background: $panel;
+    color: $primary;
+    text-style: bold;
+}
+#choose-model:focus {
+    background: $primary;
+    color: $background;
+}
+
+#transcript {
+    height: 1fr;
+    padding: 1 2 0 2;
+    scrollbar-size: 1 1;
+    scrollbar-color: $primary 45%;
+}
+#empty {
+    height: auto;
+    margin: 1 1;
+    color: $text-muted;
+}
+.message {
+    height: auto;
+    margin: 0 0 1 0;
+    padding: 0 1;
+}
+.message .speaker {
+    height: 1;
+    text-style: bold;
+    text-overflow: ellipsis;
+    text-wrap: nowrap;
+}
+.user {
+    border-left: thick $secondary;
+    background: $panel 58%;
+}
+.user .speaker {
+    color: $secondary;
+}
+.user-body {
+    height: auto;
+    padding: 0 0 1 0;
+}
+.assistant {
+    border-left: thick $primary 55%;
+    background: $surface;
+}
+.assistant .speaker {
+    color: $primary;
+}
+.team-line {
+    height: 1;
+    color: $text-muted;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+ChatMarkdown {
+    height: auto;
+    margin: 0;
+    padding: 0;
+}
+CopyableFence {
+    border-left: solid $secondary 40%;
+    background: $background;
+}
+CopyableFence:focus {
+    border-left: solid $secondary;
+}
+.reasoning {
+    height: auto;
+    margin: 0;
+    padding: 0;
+    border: none;
+    background: $panel 60%;
+    color: $text-muted;
+}
+.reasoning > Contents {
+    padding: 0 1 1 1;
+}
+.trace-text {
+    height: auto;
+    color: $text-muted;
+}
+.turn-note {
+    height: auto;
+    padding: 0 0 1 0;
+    color: $warning;
+}
+
+#input-row {
+    height: 5;
+    padding: 0 2;
+    background: $surface;
+}
+#prompt {
+    width: 1fr;
+    height: 5;
+    border: round $panel;
+    background: $background;
+}
+#prompt:focus {
+    border: round $primary;
+}
+#send {
+    margin: 1 0 0 1;
+    width: 16;
+    min-width: 9;
+    height: 3;
+}
+#status, #metrics {
+    height: 1;
+    padding: 0 2;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+    background: $surface;
+}
+#status {
+    color: $text-muted;
+}
+#status.alert {
+    color: $warning;
+}
+#metrics {
+    color: $primary;
+}
+Footer {
+    background: $panel;
+    padding: 0 1;
+}
+
+.compact #route, .compact #bar, .compact #input-row, .compact #status,
+.compact #metrics, .compact #transcript {
+    padding-left: 1;
+    padding-right: 1;
+}
+.short #bar {
+    display: none;
+}
+.short #route {
+    height: 1;
+    padding-top: 0;
+    padding-bottom: 0;
+}
+.short #input-row, .short #prompt {
+    height: 3;
+}
+.short #send {
+    margin-top: 0;
+}
+
+ModelPicker {
+    align: center middle;
+    background: $background 78%;
+}
+#picker-panel {
+    width: 82;
+    max-width: 100%;
+    height: 25;
+    max-height: 100%;
+    background: $surface;
+    border: round $primary 70%;
+    padding: 0 1;
+}
+#picker-title {
+    height: 1;
+    margin: 0 0 1 0;
+    color: $primary;
+    text-style: bold;
+}
+#search {
+    height: 3;
+    border: round $panel;
+}
+#search:focus {
+    border: round $secondary;
+}
+#choices {
+    height: 1fr;
+    padding: 0;
+    margin: 0 0 1 0;
+    border: none;
+    background: $background;
+    scrollbar-size: 1 1;
+}
+#choices > .option-list--option {
+    padding: 0 1;
+}
+#choices > .option-list--option-highlighted {
+    background: $panel;
+}
+#picker-status {
+    height: 1;
+    text-overflow: ellipsis;
+    text-wrap: nowrap;
+    color: $text-muted;
+}
+#picker-buttons {
+    height: 3;
+    align-horizontal: right;
+}
+#picker-buttons Button {
+    width: auto;
+    min-width: 7;
+    margin-left: 1;
+}

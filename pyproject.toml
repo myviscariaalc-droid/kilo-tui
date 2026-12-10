@@ -1,0 +1,49 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "kilo-tui"
+version = "0.1.0"
+description = "A terminal chat client for anonymous, free Kilo Gateway models"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = [
+    "httpx>=0.28,<1",
+    "markdown-it-py>=4,<5",
+    "platformdirs>=4,<5",
+    "rich>=14,<16",
+    "textual>=8.2.8,<9",
+]
+
+[project.scripts]
+kilo-tui = "kilo_tui.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/myviscariaalc-droid/kilo-tui"
+Issues = "https://github.com/myviscariaalc-droid/kilo-tui/issues"
+
+[dependency-groups]
+dev = [
+    "pytest>=8,<10",
+    "pytest-asyncio>=0.26,<2",
+    "ruff>=0.12,<1",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/kilo_tui"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "--strict-markers"
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
